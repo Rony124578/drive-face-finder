@@ -38,8 +38,7 @@ const resultsSection = document.getElementById('resultsSection');
 
 // API Keys - Replace these with your own
 // Public wedding folder configuration. Add your Google API key here.
-const API_KEY = 'AIzaSyD_MUDcpBwV24L-Df4r-9Eqy71ZpNjBwak';
-const WEDDING_FOLDER_ID = '1RBn1cLmqBVhYZRhd0zKnzFCce5CculM7';
+const BACKEND_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';
 
 
 // State variables
@@ -84,7 +83,7 @@ function resizeImageIfNeeded(img, maxSize = 640) {
 
 // Login-free mode: the wedding folder is fixed and publicly shared as Viewer.
 function initGoogleApi() {
-    selectedFolderId = WEDDING_FOLDER_ID;
+    selectedFolderId = 'apps-script-backend';
     selectedFolderInfo.textContent = 'Wedding gallery connected';
     showSection('face');
 }
@@ -276,32 +275,44 @@ function updateProcessButton() {
 }
 
 // Load files from selected Google Drive folder
-async function loadFolderFiles() {
-    if (!API_KEY || API_KEY.includes('PASTE_YOUR')) {
-        throw new Error('Setup needed: paste your restricted Google API key into script.js (API_KEY).');
-    }
-    progressStatus.textContent = 'Loading wedding photos from the public folder...';
-    const allFiles = [];
-    let pageToken = '';
-    do {
-        const params = new URLSearchParams({
-            q: `'${selectedFolderId}' in parents and mimeType contains 'image/' and trashed=false`,
-            fields: 'nextPageToken,files(id,name,mimeType,size,thumbnailLink,webViewLink)',
-            pageSize: '1000',
-            key: API_KEY
-        });
-        if (pageToken) params.set('pageToken', pageToken);
-        const response = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
-        const data = await response.json();
-        if (!response.ok) {
-            throw new Error(data.error?.message || `Drive API error ${response.status}. Check API key, Drive API restriction and public folder access.`);
+function jsonp(url) {
+    return new Promise((resolve, reject) => {
+        const callbackName = 'ff_jsonp_' + Math.random().toString(36).slice(2);
+        const script = document.createElement('script');
+        const timeout = setTimeout(() => {
+            cleanup();
+            reject(new Error('Backend request timed out. Please try again.'));
+        }, 60000);
+        function cleanup() {
+            clearTimeout(timeout);
+            delete window[callbackName];
+            script.remove();
         }
-        allFiles.push(...(data.files || []));
-        pageToken = data.nextPageToken || '';
-        progressStatus.textContent = `Found ${allFiles.length} photos so far...`;
-    } while (pageToken);
-    folderFiles = allFiles;
-    progressStatus.textContent = `Found ${folderFiles.length} images in wedding folder`;
+        window[callbackName] = data => {
+            cleanup();
+            resolve(data);
+        };
+        script.onerror = () => {
+            cleanup();
+            reject(new Error('Could not reach Apps Script backend. Check deployment access is Anyone.'));
+        };
+        script.src = url + (url.includes('?') ? '&' : '?') +
+            'callback=' + callbackName + '&_=' + Date.now();
+        document.head.appendChild(script);
+    });
+}
+
+async function loadFolderFiles() {
+    if (!BACKEND_URL || BACKEND_URL.includes('PASTE_')) {
+        throw new Error('Paste your Apps Script Web App URL into BACKEND_URL in script.js.');
+    }
+    progressStatus.textContent = 'Loading all wedding photos and subfolders...';
+    const data = await jsonp(BACKEND_URL + '?action=list');
+    if (!data || !data.success) {
+        throw new Error(data?.error || 'Backend did not return a valid photo list.');
+    }
+    folderFiles = (data.files || []).filter(f => (f.mimeType || '').startsWith('image/'));
+    progressStatus.textContent = `Found ${folderFiles.length} photos in all wedding folders`;
     return folderFiles;
 }
 
@@ -344,7 +355,7 @@ async function processFolder() {
         matchedPhotos = [];
         
         // Define batch size for processing - using smaller batch size for more accurate model
-        const BATCH_SIZE = 3;
+        const BATCH_SIZE = 2;
         
         // Process images in batches
         for (let i = 0; i < files.length; i += BATCH_SIZE) {
@@ -386,6 +397,52 @@ async function processFolder() {
         progressStatus.textContent = 'Error processing images: ' + (error.message || 'Unknown error');
         processButton.disabled = false;
         backToDriveStep.disabled = false;
+    }
+}
+
+// Download one image through the owner's Apps Script backend as base64.
+// This avoids exposing OAuth credentials and avoids Drive API key listing restrictions.
+async function processImage(file, faceMatcher) {
+    try {
+        const data = await jsonp(BACKEND_URL + '?action=image&id=' + encodeURIComponent(file.id));
+        if (!data || !data.success || !data.base64) {
+            console.warn('Skipping image:', file.name, data?.error || 'No image data');
+            return null;
+        }
+        const dataUrl = `data:${data.mimeType || file.mimeType || 'image/jpeg'};base64,${data.base64}`;
+        const img = await new Promise((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve(image);
+            image.onerror = reject;
+            image.src = dataUrl;
+        });
+        const resized = resizeImageIfNeeded(img, 640);
+        const detections = await faceapi.detectAllFaces(
+            resized,
+            new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 })
+        ).withFaceLandmarks().withFaceDescriptors();
+
+        if (!detections.length) return null;
+        let bestDistance = Infinity;
+        for (const detection of detections) {
+            const distance = faceapi.euclideanDistance(referenceDescriptor, detection.descriptor);
+            if (distance < bestDistance) bestDistance = distance;
+        }
+        if (bestDistance <= 0.5) {
+            return {
+                file: {
+                    id: file.id,
+                    name: file.name,
+                    mimeType: file.mimeType,
+                    thumbnailLink: file.url || `https://drive.google.com/thumbnail?id=${encodeURIComponent(file.id)}&sz=w500`
+                },
+                confidence: Math.max(0, 1 - bestDistance)
+            };
+        }
+        return null;
+    } catch (error) {
+        console.warn('Image processing failed:', file.name, error);
+        return null;
     }
 }
 
@@ -532,7 +589,7 @@ function displayResults() {
         }
         
         resultItem.innerHTML = `
-            <img src="${file.thumbnailLink.replace('=s220', '=s500')}" alt="${file.name}" class="result-image" loading="lazy">
+            <img src="${(file.thumbnailLink || `https://drive.google.com/thumbnail?id=${encodeURIComponent(file.id)}&sz=w500`).replace('=s220', '=s500')}" alt="${file.name}" class="result-image" loading="lazy">
             <div class="confidence">${confidence}% match</div>
         `;
         
