@@ -38,7 +38,7 @@ const resultsSection = document.getElementById('resultsSection');
 
 // API Keys - Replace these with your own
 // Public wedding folder configuration. Add your Google API key here.
-const BACKEND_URL = 'PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE';
+const BACKEND_URL = 'https://script.google.com/macros/s/AKfycbzcBFt0FzwcqUWLB6mD3aekXiSk3B7epuJFnlkaQ9_IowFcttH5YVmCotHo-0OPMy_n/exec';
 
 
 // State variables
