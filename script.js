@@ -318,83 +318,54 @@ async function loadFolderFiles() {
 
 // Process all images in the folder
 async function processFolder() {
-    if (!selectedFolderId) {
-        alert('Please select a folder first');
-        return;
-    }
-    
     if (!referenceDescriptor) {
-        alert('Please upload a clear reference photo of your face first');
+        alert('Please upload a clear reference photo first');
         return;
     }
-    
-    // Disable buttons during processing
     processButton.disabled = true;
     backToDriveStep.disabled = true;
-    
+    progressContainer.style.display = 'block';
+    progressStatus.textContent = 'Loading prebuilt face index...';
     try {
-        // Load folder files
-        const files = await loadFolderFiles();
-        
-        if (files.length === 0) {
-            progressContainer.style.display = 'none';
-            processButton.disabled = false;
-            backToDriveStep.disabled = false;
-            alert('No images found in the selected folder');
-            return;
-        }
-        
-        // Create face matcher with adjusted distance threshold for better matching
-        // Lower threshold values (0.4-0.5) are more strict, higher values (0.6-0.7) are more lenient
-        const distanceThreshold = 0.5; // Adjust this value based on needed precision
-        
-        const faceMatcher = new faceapi.FaceMatcher([
-            new faceapi.LabeledFaceDescriptors('You', [referenceDescriptor])
-        ], distanceThreshold);
-        
+        const response = await fetch('./face-index.json?ts=' + Date.now(), { cache: 'no-store' });
+        if (!response.ok) throw new Error('face-index.json not found. Admin must build and upload the index first.');
+        const index = await response.json();
+        if (!Array.isArray(index.photos)) throw new Error('Index format is invalid.');
+        const threshold = 0.50;
         matchedPhotos = [];
-        
-        // Define batch size for processing - using smaller batch size for more accurate model
-        const BATCH_SIZE = 6;
-        
-        // Process images in batches
-        for (let i = 0; i < files.length; i += BATCH_SIZE) {
-            // Get current batch of files
-            const batch = files.slice(i, Math.min(i + BATCH_SIZE, files.length));
-            
-            progressStatus.textContent = `Processing images ${i+1}-${Math.min(i+BATCH_SIZE, files.length)} of ${files.length}...`;
-            progressFill.style.width = `${(i / files.length) * 100}%`;
-            
-            // Process all images in the batch simultaneously
-            const batchPromises = batch.map(file => processImage(file, faceMatcher));
-            const batchResults = await Promise.all(batchPromises);
-            
-            // Add valid matches to the results
-            batchResults.forEach(match => {
-                if (match) {
-                    matchedPhotos.push(match);
-                }
-            });
-            
-            // Update progress bar
-            progressFill.style.width = `${Math.min(100, ((i + BATCH_SIZE) / files.length) * 100)}%`;
+        const total = index.photos.length;
+        for (let i = 0; i < total; i++) {
+            const item = index.photos[i];
+            if (!Array.isArray(item.descriptors)) continue;
+            let best = Infinity;
+            for (const values of item.descriptors) {
+                if (!Array.isArray(values) || values.length !== referenceDescriptor.length) continue;
+                const d = faceapi.euclideanDistance(referenceDescriptor, new Float32Array(values));
+                if (d < best) best = d;
+            }
+            if (best <= threshold) {
+                matchedPhotos.push({
+                    file: {
+                        id: item.id, name: item.name, mimeType: item.mimeType || 'image/jpeg',
+                        thumbnailLink: item.thumbnailLink || `https://drive.google.com/thumbnail?id=${encodeURIComponent(item.id)}&sz=w500`
+                    },
+                    confidence: Math.max(0, 1 - best)
+                });
+            }
+            if (i % 100 === 0 || i === total - 1) {
+                progressStatus.textContent = `Searching face index ${i + 1} of ${total}...`;
+                progressFill.style.width = `${((i + 1) / total) * 100}%`;
+                await new Promise(r => setTimeout(r, 0));
+            }
         }
-
-        // Display results
-        progressStatus.textContent = `Processing complete! Found ${matchedPhotos.length} photos of you.`;
+        progressStatus.textContent = `Search complete! Found ${matchedPhotos.length} matching photos.`;
         progressFill.style.width = '100%';
-
-        setTimeout(() => {
-            showSection('results');
-            displayResults();
-        }, 1000);
-
-        // Re-enable buttons
-        processButton.disabled = false;
-        backToDriveStep.disabled = false;
+        setTimeout(() => { showSection('results'); displayResults(); }, 500);
     } catch (error) {
-        console.error('Error processing folder:', error);
-        progressStatus.textContent = 'Error processing images: ' + (error.message || 'Unknown error');
+        console.error('Indexed search error:', error);
+        progressStatus.textContent = error.message || 'Search failed';
+        alert(error.message || 'Search failed');
+    } finally {
         processButton.disabled = false;
         backToDriveStep.disabled = false;
     }

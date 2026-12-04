@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FaceFinder Admin Index Builder</title>
+<style>
+body{font:16px Arial,sans-serif;max-width:850px;margin:30px auto;padding:0 16px;color:#222}
+button{padding:12px 18px;background:#1457c5;color:white;border:0;border-radius:8px;cursor:pointer}
+button:disabled{opacity:.5} progress{width:100%;height:22px}#log{white-space:pre-wrap;background:#f4f4f4;padding:14px;border-radius:8px;max-height:300px;overflow:auto}
+.note{background:#fff5d6;padding:12px;border-radius:8px}
+</style></head><body>
+<h1>FaceFinder – One-time Photo Index Builder</h1>
+<p>This admin page scans the wedding gallery once and creates a compact face index. Clients then search this index without downloading all originals.</p>
+<p class="note"><b>Keep this page private.</b> Anyone who can access the gallery endpoint can request original photo data. Do not share the admin page publicly.</p>
+<button id="start">Start building index</button>
+<progress id="bar" value="0" max="100"></progress>
+<p id="status">Ready</p><pre id="log"></pre>
+<script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+<script>
+const BACKEND_URL='https://script.google.com/macros/s/AKfycbzcBFt0FzwcqUWLB6mD3aekXiSk3B7epuJFnlkaQ9_IowFcttH5YVmCotHo-0OPMy_n/exec';
+const $=id=>document.getElementById(id);
+function log(t){$('log').textContent+=t+'\\n';$('log').scrollTop=$('log').scrollHeight;}
+function jsonp(url){return new Promise((resolve,reject)=>{const cb='ff_'+Math.random().toString(36).slice(2),s=document.createElement('script'),timer=setTimeout(()=>{clean();reject(Error('Request timeout'));},90000);function clean(){clearTimeout(timer);delete window[cb];s.remove();}window[cb]=v=>{clean();resolve(v)};s.onerror=()=>{clean();reject(Error('Apps Script request failed'))};s.src=url+(url.includes('?')?'&':'?')+'callback='+cb+'&_='+Date.now();document.head.appendChild(s);});}
+function imageFromBase64(d){return new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src='data:'+(d.mimeType||'image/jpeg')+';base64,'+d.base64;});}
+function resize(im,max=640){const scale=Math.min(1,max/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.round(im.width*scale);c.height=Math.round(im.height*scale);c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c;}
+async function worker(file){try{const d=await jsonp(BACKEND_URL+'?action=image&id='+encodeURIComponent(file.id));if(!d.success||!d.base64)throw Error(d.error||'No image bytes');const im=await imageFromBase64(d),c=resize(im);const found=await faceapi.detectAllFaces(c,new faceapi.SsdMobilenetv1Options({minConfidence:.5})).withFaceLandmarks().withFaceDescriptors();return {id:file.id,name:file.name,mimeType:file.mimeType,thumbnailLink:file.url,descriptors:found.map(x=>Array.from(x.descriptor))};}catch(e){log('Skipped '+file.name+': '+e.message);return {id:file.id,name:file.name,mimeType:file.mimeType,thumbnailLink:file.url,descriptors:[]};}}
+$('start').onclick=async()=>{$('start').disabled=true;try{
+$('status').textContent='Loading face models...';const model='https://justadudewhohacks.github.io/face-api.js/models/';await faceapi.nets.ssdMobilenetv1.loadFromUri(model);await faceapi.nets.faceLandmark68Net.loadFromUri(model);await faceapi.nets.faceRecognitionNet.loadFromUri(model);
+$('status').textContent='Loading gallery file list...';const list=await jsonp(BACKEND_URL+'?action=list');if(!list.success)throw Error(list.error||'Could not list files');const files=list.files.filter(f=>(f.mimeType||'').startsWith('image/'));log('Found '+files.length+' photos.');
+const result={version:1,createdAt:new Date().toISOString(),photos:[]};let done=0;const concurrency=3;
+for(let i=0;i<files.length;i+=concurrency){const batch=files.slice(i,i+concurrency);const rows=await Promise.all(batch.map(worker));result.photos.push(...rows);done+=batch.length;$('bar').value=done/files.length*100;$('status').textContent=`Indexed ${done} / ${files.length}`;}
+const blob=new Blob([JSON.stringify(result)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='face-index.json';a.click();URL.revokeObjectURL(a.href);$('status').textContent='Done. Upload face-index.json to the root of your GitHub Pages repository.';log('Index created. Total photo records: '+result.photos.length);
+}catch(e){$('status').textContent='Failed: '+e.message;log(e.stack||e);}finally{$('start').disabled=false;}};
+</script></body></html>

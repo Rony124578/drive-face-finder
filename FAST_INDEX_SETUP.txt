@@ -1,0 +1,14 @@
+FACEFINDER – FAST INDEXED SEARCH
+
+1) Upload indexer.html to your private/local admin environment or run it locally from a simple local web server. It uses your Apps Script Web App URL already configured in the file.
+2) Open indexer.html, click Start building index, and leave the tab open until it finishes. It downloads each gallery image once, detects faces, and creates face-index.json.
+3) Upload face-index.json to the ROOT of your GitHub Pages repository beside index.html.
+4) Replace the website's script.js with the script.js in this package and commit.
+5) Refresh the public website. Client selfie searches now compare against the small precomputed descriptors index, not every original photo.
+
+IMPORTANT:
+- This is a first-pass indexed-search architecture, not a fully hosted SaaS database. Initial indexing still takes time and Apps Script quotas can interrupt very large jobs.
+- The generated face-index.json contains biometric face descriptors. Treat it as sensitive personal data. Do not publish it openly if the gallery is private. Anyone who can download it can obtain face templates.
+- Search threshold is 0.50; tune after testing for false positives/negatives.
+- Matched originals are still linked by Drive file ID and require the existing public/viewer access model.
+- Current website download/display code remains the original project implementation; validate gallery visibility and download behavior.
