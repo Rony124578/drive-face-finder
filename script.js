@@ -271,7 +271,11 @@ async function processReferenceFace() {
 
 // Update process button state
 function updateProcessButton() {
-    processButton.disabled = !(isModelLoaded && referenceDescriptor && selectedFolderId);
+    // A descriptor can only be created after face-api models have loaded and a face was detected.
+    // Avoid a stale isModelLoaded flag disabling the button after a successful face preview.
+    const ready = Boolean(referenceDescriptor && selectedFolderId);
+    processButton.disabled = !ready;
+    processButton.title = ready ? 'Find matching photos in the wedding gallery' : 'Upload a clear selfie and wait for face detection';
 }
 
 // Load files from selected Google Drive folder
