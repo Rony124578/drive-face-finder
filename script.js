@@ -276,12 +276,16 @@ function updateProcessButton() {
 }
 
 // Load files from selected Google Drive folder
-async function listDriveChildren(folderId) {
-    const items = [];
+async function loadFolderFiles() {
+    if (!API_KEY || API_KEY.includes('PASTE_YOUR')) {
+        throw new Error('Setup needed: paste your restricted Google API key into script.js (API_KEY).');
+    }
+    progressStatus.textContent = 'Loading wedding photos from the public folder...';
+    const allFiles = [];
     let pageToken = '';
     do {
         const params = new URLSearchParams({
-            q: `'${folderId}' in parents and trashed=false`,
+            q: `'${selectedFolderId}' in parents and mimeType contains 'image/' and trashed=false`,
             fields: 'nextPageToken,files(id,name,mimeType,size,thumbnailLink,webViewLink)',
             pageSize: '1000',
             key: API_KEY
@@ -290,42 +294,14 @@ async function listDriveChildren(folderId) {
         const response = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
         const data = await response.json();
         if (!response.ok) {
-            throw new Error(data.error?.message || `Drive API error ${response.status}. Check that the folder is public and the API key allows Google Drive API.`);
+            throw new Error(data.error?.message || `Drive API error ${response.status}. Check API key, Drive API restriction and public folder access.`);
         }
-        items.push(...(data.files || []));
+        allFiles.push(...(data.files || []));
         pageToken = data.nextPageToken || '';
+        progressStatus.textContent = `Found ${allFiles.length} photos so far...`;
     } while (pageToken);
-    return items;
-}
-
-async function loadFolderFiles() {
-    if (!API_KEY || API_KEY.includes('PASTE_YOUR')) {
-        throw new Error('Setup needed: paste your restricted Google API key into script.js (API_KEY).');
-    }
-    progressStatus.textContent = 'Reading wedding folders...';
-    const imageFiles = [];
-    const foldersToVisit = [WEDDING_FOLDER_ID];
-    const visitedFolders = new Set();
-
-    while (foldersToVisit.length) {
-        const currentFolderId = foldersToVisit.shift();
-        if (visitedFolders.has(currentFolderId)) continue;
-        visitedFolders.add(currentFolderId);
-
-        const children = await listDriveChildren(currentFolderId);
-        for (const item of children) {
-            if (item.mimeType === 'application/vnd.google-apps.folder') {
-                foldersToVisit.push(item.id);
-            } else if ((item.mimeType || '').startsWith('image/')) {
-                imageFiles.push(item);
-            }
-        }
-        progressStatus.textContent =
-            `Checked ${visitedFolders.size} folders; found ${imageFiles.length} photos...`;
-    }
-
-    folderFiles = imageFiles;
-    progressStatus.textContent = `Found ${folderFiles.length} images in ${visitedFolders.size} wedding folders`;
+    folderFiles = allFiles;
+    progressStatus.textContent = `Found ${folderFiles.length} images in wedding folder`;
     return folderFiles;
 }
 

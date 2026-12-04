@@ -1,6 +1,6 @@
 # FaceFinder — Login-free public wedding gallery
 
-This version is configured for one publicly shared Google Drive wedding folder, including its nested subfolders.
+This version is configured for one publicly shared Google Drive wedding folder.
 Clients do **not** sign in. They upload a reference selfie; face matching runs in
 their browser using face-api.js.
 
@@ -21,7 +21,7 @@ their browser using face-api.js.
 - The Google Drive folder must be shared as **Anyone with the link — Viewer**.
   This exposes the entire folder to anyone who has its link; it does not limit
   clients to only their matching photos.
-- This browser-only build recursively lists the main folder and its subfolders, then requests public image bytes through
+- This browser-only build requests public folder listings and image bytes through
   the Google Drive API. Google API key restrictions, CORS behavior, file permissions,
   quota, and browser memory can affect whether large galleries work. Test with a
   small set first. 5,000 high-resolution images may take a long time and use
@@ -32,6 +32,3 @@ their browser using face-api.js.
 - Face matching can produce false matches or miss faces. It is not identity
   verification.
 - No backend, server-side cache, or permanent index is included in this version.
-
-
-This build recursively scans subfolders (including the seven wedding subfolders mentioned by the user).
